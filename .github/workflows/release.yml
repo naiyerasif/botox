@@ -1,0 +1,158 @@
+name: Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            rust_target: aarch64-apple-darwin
+            target_os: darwin
+            target_arch: arm64
+          # - os: macos-latest
+          #   rust_target: x86_64-apple-darwin
+          #   target_os: darwin
+          #   target_arch: amd64
+          # - os: windows-latest
+          #   rust_target: x86_64-pc-windows-msvc
+          #   target_os: windows
+          #   target_arch: amd64
+          # - os: windows-latest
+          #   rust_target: aarch64-pc-windows-msvc
+          #   target_os: windows
+          #   target_arch: arm64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build binaries for ${{ matrix.target_os }}/${{ matrix.target_arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p dist
+
+          CURRENT_TARGET="${{ matrix.target_os }}/${{ matrix.target_arch }}"
+          RUST_TARGET="${{ matrix.rust_target }}"
+
+          default_targets=(
+            "darwin/arm64"
+            "darwin/amd64"
+            "windows/amd64"
+            "windows/arm64"
+          )
+
+          # Discover both src/bin/<name>/main.rs and src/bin/<name>.rs
+          apps=()
+          for d in src/bin/*/; do
+            [ -f "${d}main.rs" ] && apps+=("$(basename "$d")")
+          done
+          for f in src/bin/*.rs; do
+            apps+=("$(basename "$f" .rs)")
+          done
+
+          for APP_NAME in "${apps[@]}"; do
+            if [ -f "src/bin/${APP_NAME}/targets.txt" ]; then
+              targets=()
+              while IFS= read -r line || [ -n "$line" ]; do
+                line="${line%$'\r'}"
+                [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+                targets+=("$line")
+              done < "src/bin/${APP_NAME}/targets.txt"
+            else
+              targets=("${default_targets[@]}")
+            fi
+
+            # Skip if this binary doesn't target the current matrix platform
+            should_build=false
+            for t in "${targets[@]}"; do
+              t="$(echo "$t" | tr -d '\r' | xargs)"
+              if [ "$t" = "$CURRENT_TARGET" ]; then
+                should_build=true
+                break
+              fi
+            done
+            if [ "$should_build" = false ]; then
+              echo "Skipping $APP_NAME for $CURRENT_TARGET"
+              continue
+            fi
+
+            echo "Building $APP_NAME for $CURRENT_TARGET ($RUST_TARGET)..."
+            cargo build --release --bin "$APP_NAME" --target "$RUST_TARGET"
+
+            BIN_NAME="$APP_NAME"
+            if [ "${{ matrix.target_os }}" = "windows" ]; then
+              BIN_NAME="${APP_NAME}.exe"
+            fi
+
+            OUT_DIR="target/${RUST_TARGET}/release"
+            ARCHIVE_BASE="${APP_NAME}_${{ matrix.target_os }}_${{ matrix.target_arch }}"
+
+            if [ "${{ matrix.target_os }}" = "windows" ]; then
+              tar -C "$OUT_DIR" -a -cf "dist/${ARCHIVE_BASE}.zip" "$BIN_NAME"
+            else
+              tar -C "$OUT_DIR" -czf "dist/${ARCHIVE_BASE}.tar.gz" "$BIN_NAME"
+            fi
+          done
+
+      - name: Upload target artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.target_os }}-${{ matrix.target_arch }}
+          path: dist/*
+          if-no-files-found: ignore
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v7
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd dist
+          files=(*.tar.gz *.zip)
+          if [ ${#files[@]} -gt 0 ]; then
+            sha256sum "${files[@]}" > checksums.txt
+          fi
+
+      - name: Upload combined build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: botox-bin
+          path: dist/*
+
+      - name: Create GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
