@@ -14,42 +14,27 @@ fn main() {
 }
 
 fn run() -> io::Result<()> {
-	let commands = [
-		(
-			"update",
-			"update",
-			"Fetch newest version of brew and packages",
-		),
-		(
-			"upgrade",
-			"upgrade",
-			"Upgrade outdated packages (formulae & casks)",
-		),
-		("install", "install", "Install a formula"),
-		("install --cask", "install --cask", "Install a cask"),
-		(
-			"uninstall",
-			"uninstall",
-			"Uninstall a package (formulae & casks)",
-		),
-		("search", "search", "Search and install packages"),
-		("list", "list", "List installed packages"),
-		("outdated", "outdated", "List outdated packages"),
-		("pin", "pin", "Pin formulae to their current version"),
-		("unpin", "unpin", "Unpin formulae"),
-		(
-			"autoremove --dry-run",
-			"autoremove --dry-run",
-			"Show what autoremove would do",
-		),
-		("autoremove", "autoremove", "Remove unused dependencies"),
-		(
-			"cleanup --dry-run",
-			"cleanup --dry-run",
-			"Show what cleanup would free",
-		),
-		("cleanup", "cleanup", "Remove old versions and cache"),
+	const COMMAND_SPECS: [(&str, &str); 14] = [
+		("update", "Fetch newest version of brew and packages"),
+		("upgrade", "Upgrade outdated packages (formulae & casks)"),
+		("install", "Install a formula"),
+		("install --cask", "Install a cask"),
+		("uninstall", "Uninstall a package (formulae & casks)"),
+		("search", "Search and install packages"),
+		("list", "List installed packages"),
+		("outdated", "List outdated packages"),
+		("pin", "Pin formulae to their current version"),
+		("unpin", "Unpin formulae"),
+		("autoremove --dry-run", "Show what autoremove would do"),
+		("autoremove", "Remove unused dependencies"),
+		("cleanup --dry-run", "Show what cleanup would free"),
+		("cleanup", "Remove old versions and cache"),
 	];
+
+	let commands: Vec<(&str, &str, &str)> = COMMAND_SPECS
+		.iter()
+		.map(|&(cmd, desc)| (cmd, cmd, desc))
+		.collect();
 
 	let selected = select("Select a brew command (type to filter)")
 		.items(&commands)
