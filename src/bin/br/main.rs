@@ -43,8 +43,37 @@ fn run() -> io::Result<()> {
 		.interact()?;
 
 	match selected {
-		"update"
-		| "list"
+		"update" => {
+			let sp = spinner();
+			sp.start("Running: brew update...");
+			let (output, outdated) = brew::run_update_with_outdated()?;
+			sp.clear();
+
+			if !output.trim().is_empty() {
+				print!("{output}");
+				if !output.ends_with('\n') {
+					println!();
+				}
+			}
+
+			if outdated.is_empty() {
+				outro("No new outdated packages reported by brew update.")?;
+			} else {
+				let targets = pick_packages(
+					"Select outdated packages to upgrade",
+					&outdated,
+					false,
+				)?;
+				if targets.is_empty() {
+					outro("Skipped upgrade.")?;
+				} else {
+					outro("Running brew upgrade on selected packages...")?;
+					run_for_packages("upgrade", &targets)?;
+				}
+			}
+		}
+
+		"list"
 		| "outdated"
 		| "autoremove"
 		| "autoremove --dry-run"

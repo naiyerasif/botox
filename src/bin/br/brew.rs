@@ -247,3 +247,76 @@ pub fn outdated_packages() -> Vec<PkgItem> {
 	}
 	results
 }
+
+fn strip_ansi(s: &str) -> String {
+	let mut out = String::with_capacity(s.len());
+	let mut chars = s.chars().peekable();
+	while let Some(c) = chars.next() {
+		if c == '\x1b' && chars.peek() == Some(&'[') {
+			chars.next();
+			for ch in chars.by_ref() {
+				if ch.is_ascii_alphabetic() {
+					break;
+				}
+			}
+		} else {
+			out.push(c);
+		}
+	}
+	out
+}
+
+fn parse_update_outdated(output: &str) -> Vec<PkgItem> {
+	let clean = strip_ansi(output);
+	let mut section: Option<&str> = None;
+	let mut items = Vec::new();
+
+	for raw_line in clean.lines() {
+		let line = raw_line.trim();
+		if let Some(header) = line.strip_prefix("==>") {
+			let header = header.trim();
+			section = if header.starts_with("Outdated Formulae") {
+				Some("formula")
+			} else if header.starts_with("Outdated Casks") {
+				Some("cask")
+			} else {
+				None
+			};
+			continue;
+		}
+
+		if line.is_empty() || line.starts_with("You have ") {
+			section = None;
+			continue;
+		}
+
+		if let Some(kind) = section {
+			// Homebrew prints space-separated names on lines under each heading.
+			for name in line.split_whitespace() {
+				items.push(PkgItem {
+					name: name.to_string(),
+					kind,
+					version: String::new(),
+					installed: true,
+					desc: String::new(),
+				});
+			}
+		}
+	}
+
+	items
+}
+
+/// Runs `brew update`, returns (combined_output, outdated_from_update_output).
+pub fn run_update_with_outdated() -> io::Result<(String, Vec<PkgItem>)> {
+	let out = Command::new("brew").arg("update").output()?;
+	let mut combined = String::from_utf8_lossy(&out.stdout).into_owned();
+	if !out.stderr.is_empty() {
+		if !combined.is_empty() && !combined.ends_with('\n') {
+			combined.push('\n');
+		}
+		combined.push_str(&String::from_utf8_lossy(&out.stderr));
+	}
+	let items = parse_update_outdated(&combined);
+	Ok((combined, items))
+}
